@@ -215,3 +215,64 @@ class TranslateResponse(BaseModel):
 | YYYY-MM-DD | Initial contract                 |        |
 
 > Add a row here every time this file changes, so both developers know what shifted and why.
+
+medical-translation-service/
+├── main.py                      # FastAPI app instance, includes routers, startup/shutdown events
+├── requirements.txt
+├── .env.example                 # env var template (no real secrets committed)
+├── .gitignore
+├── API_CONTRACT.md
+├── README.md
+│
+├── app/
+│   ├── __init__.py
+│   ├── config.py                # Settings class (pydantic-settings): env vars, model paths, limits
+│   │
+│   ├── routers/                 # HTTP layer only — no business logic here
+│   │   ├── __init__.py
+│   │   ├── health.py            # GET /health
+│   │   ├── translate.py         # POST /translate/text, POST /translate/document
+│   │   └── languages.py         # GET /languages
+│   │
+│   ├── services/                # Business logic — this is where the pipeline actually lives
+│   │   ├── __init__.py
+│   │   ├── ocr_service.py       # wraps Tesseract/EasyOCR extraction
+│   │   ├── nlp_service.py       # text normalization, language detection
+│   │   ├── glossary_service.py  # medical term detection + protection logic
+│   │   ├── translation_service.py # calls NLLB/HF pipeline or external API
+│   │   └── pipeline.py          # orchestrates: normalize → glossary → translate → structure output
+│   │
+│   ├── database/                # keep as-is — only needed if you persist requests/logs/glossary in DB
+│   │   ├── __init__.py
+│   │   ├── connection.py        # DB engine/session setup
+│   │   └── models.py            # SQLAlchemy models (if you store history, not required for MVP)
+│   │
+│   ├── schemas/                 # Pydantic request/response models — derived from API_CONTRACT.md
+│   │   ├── __init__.py
+│   │   ├── translate.py         # TranslateTextRequest, TranslateResponse, etc.
+│   │   └── errors.py            # ErrorResponse model matching the error format section
+│   │
+│   ├── core/                    # cross-cutting concerns
+│   │   ├── __init__.py
+│   │   ├── exceptions.py        # custom exceptions (OCRExtractionError, UnsupportedLanguageError...)
+│   │   ├── exception_handlers.py # maps exceptions → the standard error JSON shape
+│   │   └── logging.py           # request logging, processing_time_ms tracking
+│   │
+│   ├── data/
+│   │   └── medical_glossary.json # your glossary source file (term → protected translation)
+│   │
+│   └── utils/
+│       ├── __init__.py
+│       ├── file_validation.py   # file type/size checks before OCR
+│       └── text_cleaning.py     # low-level string helpers used by nlp_service
+│
+└── tests/
+    ├── __init__.py
+    ├── conftest.py               # pytest fixtures (test client, sample files)
+    ├── test_health.py
+    ├── test_translate_text.py
+    ├── test_translate_document.py
+    ├── test_glossary_regression.py  # the medical term non-regression suite
+    └── fixtures/
+        ├── sample_prescription.png
+        └── sample_scan.pdf
