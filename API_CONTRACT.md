@@ -1,6 +1,7 @@
 # API Contract — Medical Translation Micro-service
 
-Version: `v1` · Base path: `/api/v1` · Format: JSON (except file uploads, which use `multipart/form-data`)
+Version: `v2` (corrected against cahier des charges) · Base path: `/api/v1` · Format: JSON
+(except file uploads, which use `multipart/form-data`)
 
 This document is the source of truth for request/response shapes. Both developers implement
 against this contract independently — if you need to change a field, update this file first,
@@ -10,12 +11,14 @@ commit it (`docs: update API contract - <reason>`), then update the code.
 
 ## 1. Endpoints overview
 
-| Method | Path                     | Purpose                                      |
-|--------|--------------------------|-----------------------------------------------|
-| GET    | `/health`                | Liveness check                                |
-| POST   | `/translate/text`        | Translate raw text (manual input)             |
-| POST   | `/translate/document`    | Extract + translate text from an uploaded file|
-| GET    | `/languages`             | List supported language codes                 |
+| Method | Path                     | Purpose                                                     |
+|--------|--------------------------|------------------------------------------------------------------|
+| GET    | `/health`                | Liveness check                                                    |
+| POST   | `/translate/text`        | Translate raw text (manual input)                                 |
+| POST   | `/translate/document`    | Extract + translate text from an uploaded file                    |
+| POST   | `/translate/structured`  | **New.** Translate an arbitrary structured JSON payload, preserving its shape |
+| POST   | `/translate/profile`     | **New (extension).** Translate a medical profile (QR-code flow) — built on top of `/translate/structured` |
+| GET    | `/languages`             | List supported language codes                                     |
 
 ---
 
@@ -39,44 +42,57 @@ Translates raw text submitted directly (e.g. from a form field).
 
 ```json
 {
+  "request_id": "REQ-001",
+  "data_type": "medical_text",
   "text": "Patient présente une hypertension artérielle.",
-  "source_lang": "fr",
-  "target_lang": "en"
+  "source_language": "fr",
+  "target_language": "en"
 }
 ```
 
-| Field         | Type   | Required | Notes                                                                 |
-|---------------|--------|----------|------------------------------------------------------------------------|
-| `text`        | string | yes      | 1–5000 characters. Reject empty/whitespace-only strings.              |
-| `source_lang` | string | no       | ISO 639-1 code (`fr`, `en`, `ar`...). If omitted, service auto-detects.|
-| `target_lang` | string | yes      | ISO 639-1 code.                                                       |
+| Field              | Type   | Required | Notes                                                                 |
+|--------------------|--------|----------|--------------------------------------------------------------------------|
+| `request_id`       | string | **yes**  | **Corrected.** Was missing. Caller-generated, unique per operation — required for end-to-end traceability (cahier §12). |
+| `data_type`        | string | **yes**  | **Corrected.** Was missing. `"medical_text"` for this endpoint (cahier §8 example). |
+| `text`             | string | yes      | 1–5000 characters. Reject empty/whitespace-only strings.                 |
+| `source_language`  | string | no       | **Renamed** from `source_lang` to match cahier §8's field naming exactly. ISO 639-1 code. If omitted, service auto-detects. |
+| `target_language`  | string | yes      | **Renamed** from `target_lang`, same reason. ISO 639-1 code.             |
 
 ### Response `200 OK`
 
 ```json
 {
+  "success": true,
+  "request_id": "REQ-001",
+  "data_type": "medical_text",
   "original_text": "Patient présente une hypertension artérielle.",
   "translated_text": "Patient presents with arterial hypertension.",
-  "source_lang": "fr",
-  "target_lang": "en",
-  "source_lang_detected": false,
+  "source_language": "fr",
+  "target_language": "en",
+  "source_language_detected": false,
   "confidence": 0.94,
   "source_type": "manual",
   "matched_glossary_terms": ["hypertension artérielle"],
+  "translation_skipped": false,
   "processing_time_ms": 187
 }
 ```
 
-| Field                     | Type    | Notes                                                              |
-|---------------------------|---------|----------------------------------------------------------------------|
-| `original_text`           | string  | Text as received, after normalization (whitespace/casing cleanup). |
-| `translated_text`         | string  | Final translated output.                                            |
-| `source_lang`              | string  | Language actually used for translation (detected or provided).      |
-| `source_lang_detected`     | boolean | `true` if `source_lang` was auto-detected rather than provided.     |
-| `confidence`               | float   | 0.0–1.0. Model/engine confidence score for the translation.         |
-| `source_type`               | string  | `"manual"` for this endpoint, `"ocr"` for the document endpoint.    |
-| `matched_glossary_terms`   | array   | Medical terms from the glossary detected and protected in this text.|
-| `processing_time_ms`       | integer | Total server-side processing time.                                  |
+| Field                        | Type    | Notes                                                              |
+|------------------------------|---------|------------------------------------------------------------------------|
+| `success`                    | boolean | **Corrected.** Was missing from success responses too — added for symmetry with the error format (cahier §11). |
+| `request_id`                 | string  | **Corrected.** Echoed from the request so the caller can match response to request in logs. |
+| `data_type`                  | string  | **Corrected.** Echoed from the request. |
+| `original_text`              | string  | Text as received, after normalization.                                 |
+| `translated_text`            | string  | Final translated output.                                                |
+| `source_language`             | string  | **Renamed.** Language actually used for translation.                    |
+| `target_language`             | string  | **Renamed.**                                                             |
+| `source_language_detected`    | boolean | **Renamed** from `source_lang_detected`.                                |
+| `confidence`                  | float   | 0.0–1.0. Engine confidence score.                                       |
+| `source_type`                  | string  | `"manual"` \| `"ocr"` \| `"structured"` \| `"profile"` — **extended**, was only `"manual"`/`"ocr"`. |
+| `matched_glossary_terms`      | array   | Medical terms from the glossary detected and protected in this text.    |
+| `translation_skipped`         | boolean | **New.** `true` when `source_language == target_language` — engine wasn't called, text is echoed as-is. |
+| `processing_time_ms`          | integer | Total server-side processing time.                                      |
 
 ---
 
@@ -88,45 +104,183 @@ Extracts text from an uploaded file (image or PDF) via OCR, then translates it.
 
 `multipart/form-data` with fields:
 
-| Field         | Type   | Required | Notes                                                             |
-|---------------|--------|----------|--------------------------------------------------------------------|
-| `file`        | file   | yes      | Accepted types: `.png`, `.jpg`, `.jpeg`, `.pdf`. Max size: 10 MB.  |
-| `target_lang` | string | yes      | ISO 639-1 code.                                                    |
-| `source_lang` | string | no       | ISO 639-1 code. If omitted, auto-detect after OCR extraction.      |
+| Field              | Type   | Required | Notes                                                             |
+|--------------------|--------|----------|------------------------------------------------------------------------|
+| `request_id`       | string | **yes**  | **Corrected.** Was missing — same traceability requirement as above.   |
+| `data_type`        | string | **yes**  | **Corrected.** `"document"` for this endpoint.                         |
+| `file`             | file   | yes      | Accepted types: `.png`, `.jpg`, `.jpeg`, `.pdf`. Max size: 10 MB.       |
+| `target_language`  | string | yes      | **Renamed** from `target_lang`.                                        |
+| `source_language`  | string | no       | **Renamed** from `source_lang`. If omitted, auto-detect after OCR.     |
+| `output_format`    | string | no       | **New.** `"flat"` (default) or `"reconstruction"`. See §4a — required when the caller intends to forward the result to the reconstruction microservice (cahier §10). |
 
-### Response `200 OK`
+### Response `200 OK` (`output_format: "flat"`, default)
 
-Same shape as `/translate/text`, with two additions:
+Same shape as `/translate/text`, plus:
 
 ```json
 {
+  "success": true,
+  "request_id": "REQ-001",
+  "data_type": "document",
   "original_text": "Patient presente une hypertension arterielle",
   "translated_text": "Patient presents with arterial hypertension",
-  "source_lang": "fr",
-  "target_lang": "en",
-  "source_lang_detected": true,
+  "source_language": "fr",
+  "target_language": "en",
+  "source_language_detected": true,
   "confidence": 0.89,
   "source_type": "ocr",
   "matched_glossary_terms": ["hypertension artérielle"],
+  "translation_skipped": false,
   "processing_time_ms": 1240,
   "ocr_confidence": 0.81,
   "page_count": 1
 }
 ```
 
-| Field             | Type    | Notes                                                                 |
-|--------------------|---------|-------------------------------------------------------------------------|
-| `ocr_confidence`  | float   | 0.0–1.0. Confidence returned by the OCR engine, separate from translation confidence. |
-| `page_count`       | integer | Number of pages processed (relevant for multi-page PDFs).             |
+| Field             | Type    | Notes                                                                            |
+|---------------------|---------|-------------------------------------------------------------------------------------|
+| `ocr_confidence`  | float   | 0.0–1.0. Confidence returned by the OCR engine, separate from translation confidence.|
+| `page_count`       | integer | Number of pages processed.                                                          |
 
-> Note: `ocr_confidence` and `confidence` are intentionally separate — a translation can be
-> highly confident on badly-extracted text. Keeping them apart makes debugging much easier.
+### 4a. Response `200 OK` (`output_format: "reconstruction"`) — **New**
+
+Cahier §10 requires this shape when the result is handed to the (external) reconstruction
+microservice — a flat `translated_text` string loses the page/position information MS3 needs.
+
+```json
+{
+  "success": true,
+  "request_id": "REQ-001",
+  "data_type": "document",
+  "document_id": "DOC-001",
+  "source_language": "fr",
+  "target_language": "en",
+  "document_type": "pdf",
+  "translated_content": [
+    { "page": 1, "type": "text", "original": "Diagnostic", "translated": "Diagnosis" },
+    { "page": 1, "type": "text", "original": "Hypertension artérielle", "translated": "Arterial hypertension" }
+  ],
+  "processing_time_ms": 1240
+}
+```
+
+This mirrors the exact structure of the cahier's §10 example, so it can be forwarded to MS3
+without transformation.
 
 ---
 
-## 5. `GET /languages`
+## 5. `POST /translate/structured` — **New**
 
-Returns the languages the service currently supports, so the mobile app can populate a picker.
+Translates an arbitrary structured JSON payload while **preserving its exact shape** — the
+central requirement of cahier §7 ("un point essentiel du projet"). Only string values recognized
+as translatable medical text are translated; identifiers, dates, numbers, dosages, and codes are
+left untouched, at any nesting depth.
+
+### Request
+
+```json
+{
+  "request_id": "REQ-003",
+  "data_type": "structured",
+  "source_language": "fr",
+  "target_language": "en",
+  "content": {
+    "patient": {
+      "name": "Ahmed",
+      "diagnosis": "Hypertension",
+      "treatment": "Amlodipine"
+    }
+  }
+}
+```
+
+| Field     | Type   | Required | Notes                                                                     |
+|-----------|--------|----------|--------------------------------------------------------------------------|
+| `content` | object | yes      | Any JSON object/array, any depth. Values not recognized as translatable (numbers, dosages, codes, identifiers, dates) are passed through unchanged. |
+
+### Response `200 OK`
+
+```json
+{
+  "success": true,
+  "request_id": "REQ-003",
+  "data_type": "structured",
+  "source_language": "fr",
+  "target_language": "en",
+  "confidence": 0.91,
+  "source_type": "structured",
+  "matched_glossary_terms": ["hypertension"],
+  "translation_skipped": false,
+  "processing_time_ms": 143,
+  "content": {
+    "patient": {
+      "name": "Ahmed",
+      "diagnosis": "Hypertension",
+      "treatment": "Amlodipine"
+    }
+  }
+}
+```
+
+`content` in the response has the **identical structure** to the request — same keys, same
+nesting — with only the translatable leaf values changed.
+
+---
+
+## 6. `POST /translate/profile` — Extension (QR-code flow)
+
+Built directly on top of `/translate/structured` — do not fork the translation logic. Used when
+a third party scans a patient's medical QR code and lands on the public profile page; there is
+no reconstruction step afterward.
+
+### Request
+
+```json
+{
+  "request_id": "REQ-QR-001",
+  "data_type": "profile",
+  "profile_id": "PROFILE-001",
+  "source_language": "fr",
+  "target_language": "en",
+  "content": {
+    "patient_name": "Mohamed Ben Ali",
+    "blood_group": "O+",
+    "allergies": ["Allergie à la pénicilline"],
+    "conditions": ["Hypertension artérielle"]
+  }
+}
+```
+
+### Response `200 OK`
+
+```json
+{
+  "success": true,
+  "request_id": "REQ-QR-001",
+  "data_type": "profile",
+  "profile_id": "PROFILE-001",
+  "source_language": "fr",
+  "target_language": "en",
+  "confidence": 0.92,
+  "source_type": "profile",
+  "matched_glossary_terms": ["hypertension artérielle", "allergie à la pénicilline"],
+  "translation_skipped": false,
+  "processing_time_ms": 143,
+  "content": {
+    "patient_name": "Mohamed Ben Ali",
+    "blood_group": "O+",
+    "allergies": ["Penicillin allergy"],
+    "conditions": ["Arterial hypertension"]
+  }
+}
+```
+
+> Access control (is this profile public, is the QR code still active) happens **upstream**, in
+> the platform backend — this service only translates the `content` it's given.
+
+---
+
+## 7. `GET /languages`
 
 **Response `200 OK`**
 ```json
@@ -141,12 +295,12 @@ Returns the languages the service currently supports, so the mobile app can popu
 
 ---
 
-## 6. Error format
-
-All errors follow the same shape, regardless of endpoint:
+## 8. Error format — **Corrected**
 
 ```json
 {
+  "success": false,
+  "request_id": "REQ-001",
   "error": {
     "code": "UNSUPPORTED_FILE_TYPE",
     "message": "File type '.docx' is not supported. Accepted types: png, jpg, jpeg, pdf.",
@@ -155,124 +309,157 @@ All errors follow the same shape, regardless of endpoint:
 }
 ```
 
-| HTTP status | `code`                   | When it happens                                           |
-|-------------|--------------------------|-------------------------------------------------------------|
-| 400         | `INVALID_INPUT`          | Empty text, missing required field, malformed request body. |
-| 413         | `FILE_TOO_LARGE`         | Uploaded file exceeds the 10 MB limit.                       |
-| 415         | `UNSUPPORTED_FILE_TYPE`  | File extension not in the accepted list.                     |
-| 422         | `UNSUPPORTED_LANGUAGE`   | `target_lang` (or provided `source_lang`) not in `/languages`.|
-| 500         | `OCR_EXTRACTION_FAILED`  | OCR engine crashed or returned no usable text.                |
-| 502         | `TRANSLATION_ENGINE_ERROR`| Translation model/API failed or returned an invalid response.|
-| 504         | `TRANSLATION_TIMEOUT`    | Translation took longer than the configured timeout.          |
+`success` and `request_id` were **added at the top level** — the original contract only had
+`{"error": {...}}`, which doesn't match the cahier §11 example (`{"success": false, "request_id":
+"...", "error": {...}}") and, without `request_id`, an error response can't be traced back to the
+operation that produced it.
 
-Never return a raw stack trace or a generic `500` with no `code` — every failure path must map
-to one of the codes above so the mobile app can react appropriately (retry, show a specific
-message, etc.).
+| HTTP status | `code`                       | When it happens                                                     |
+|-------------|------------------------------|--------------------------------------------------------------------------|
+| 400         | `INVALID_INPUT`              | Empty text, missing required field, malformed request body.               |
+| 400         | `EMPTY_STRUCTURED_CONTENT`   | **New.** `/translate/structured` or `/translate/profile` called with an empty `content`. |
+| 404         | `TEXT_NOT_FOUND`             | **New (cahier §11: "texte introuvable").** OCR/extraction found no text to translate. |
+| 404         | `DOCUMENT_UNREADABLE`        | **New (cahier §11: "document illisible").**                              |
+| 413         | `FILE_TOO_LARGE`              | Uploaded file exceeds the 10 MB limit.                                    |
+| 415         | `UNSUPPORTED_FILE_TYPE`       | File extension not in the accepted list.                                  |
+| 422         | `UNSUPPORTED_LANGUAGE`        | `target_language` (or provided `source_language`) not in `/languages`.    |
+| 500         | `OCR_EXTRACTION_FAILED`       | OCR engine crashed or returned no usable text.                            |
+| 502         | `TRANSLATION_ENGINE_ERROR`    | Translation model/API failed or returned an invalid response.             |
+| 502         | `EXTERNAL_SERVICE_UNAVAILABLE`| **New (cahier §11: "service externe indisponible").** e.g. MS1 or an external OCR/translation API is unreachable. |
+| 504         | `TRANSLATION_TIMEOUT`         | Translation took longer than the configured timeout.                      |
+
+Never return a raw stack trace or a generic `500` with no `code`, and never include medical
+content in an error `message` (cahier §13: no sensitive data exposed on failure).
 
 ---
 
-## 7. Field conventions (apply across all endpoints)
+## 9. Field conventions (apply across all endpoints)
 
 - **Language codes**: always ISO 639-1, lowercase (`fr`, not `FR` or `french`).
+- **`source_language` / `target_language`**: **corrected naming**, matches cahier §8 exactly — not `source_lang`/`target_lang`.
 - **Confidence scores**: always a float between `0.0` and `1.0`, never a percentage string.
-- **Timestamps/durations**: milliseconds as integers, not floats or strings.
-- **Empty vs. null**: use `null` for "not applicable" (e.g. `page_count` on a text-only request
-  isn't included at all — don't send `null` for fields that simply don't apply to that endpoint).
+- **Timestamps/durations**: milliseconds as integers.
+- **`request_id`**: required on every request, every response (success or error) — must be
+  traceable across the whole chain (Réception → Extraction → Traduction → Reconstruction →
+  Retour, cahier §12), and must never be regenerated mid-chain.
+- **Empty vs. null**: use `null` for "not applicable"; don't send fields that don't apply to that endpoint at all.
 - **Text encoding**: UTF-8 throughout; don't strip accented characters during normalization.
+- **Logging**: log `request_id`, timestamp, operation type, and status — **never** log medical
+  content itself (cahier §12, §13).
 
 ---
 
-## 8. Pydantic models (reference mapping)
-
-Use this contract to derive your `app/models/schemas.py` classes, e.g.:
+## 10. Pydantic models (reference mapping)
 
 ```python
+from typing import Literal
+
 class TranslateTextRequest(BaseModel):
+    request_id: str
+    data_type: Literal["medical_text"] = "medical_text"
     text: str = Field(..., min_length=1, max_length=5000)
-    source_lang: str | None = None
-    target_lang: str
+    source_language: str | None = None
+    target_language: str
 
 class TranslateResponse(BaseModel):
+    success: bool = True
+    request_id: str
+    data_type: str
     original_text: str
     translated_text: str
-    source_lang: str
-    target_lang: str
-    source_lang_detected: bool
+    source_language: str
+    target_language: str
+    source_language_detected: bool
     confidence: float
-    source_type: Literal["manual", "ocr"]
+    source_type: Literal["manual", "ocr", "structured", "profile"]
     matched_glossary_terms: list[str]
+    translation_skipped: bool = False
     processing_time_ms: int
     ocr_confidence: float | None = None
     page_count: int | None = None
+
+class TranslateStructuredRequest(BaseModel):
+    request_id: str
+    data_type: Literal["structured"] = "structured"
+    source_language: str
+    target_language: str
+    content: dict
+
+class TranslateStructuredResponse(BaseModel):
+    success: bool = True
+    request_id: str
+    data_type: str
+    source_language: str
+    target_language: str
+    confidence: float
+    source_type: Literal["structured"] = "structured"
+    matched_glossary_terms: list[str]
+    translation_skipped: bool = False
+    processing_time_ms: int
+    content: dict
+
+class ErrorResponse(BaseModel):
+    success: Literal[False] = False
+    request_id: str
+    error: dict  # {"code": str, "message": str, "details": str | None}
 ```
 
 ---
 
-## 9. Change log
+## 11. Change log
 
-| Date       | Change                          | Author |
-|------------|----------------------------------|--------|
-| YYYY-MM-DD | Initial contract                 |        |
+| Date       | Change                                                                                          |
+|------------|-----------------------------------------------------------------------------------------------------|
+| —          | Initial contract (v1): `/translate/text`, `/translate/document`, `/health`, `/languages`.           |
+| 2026-08-30 | **v2 corrections against cahier des charges** — see full list below.                                |
 
-> Add a row here every time this file changes, so both developers know what shifted and why.
+---
 
+## 12. Codebase structure (unchanged — reference)
+
+```
 medical-translation-service/
-├── main.py                      # FastAPI app instance, includes routers, startup/shutdown events
+├── main.py
 ├── requirements.txt
-├── .env.example                 # env var template (no real secrets committed)
+├── .env.example
 ├── .gitignore
 ├── API_CONTRACT.md
 ├── README.md
 │
 ├── app/
-│   ├── __init__.py
-│   ├── config.py                # Settings class (pydantic-settings): env vars, model paths, limits
-│   │
-│   ├── routers/                 # HTTP layer only — no business logic here
-│   │   ├── __init__.py
-│   │   ├── health.py            # GET /health
-│   │   ├── translate.py         # POST /translate/text, POST /translate/document
-│   │   └── languages.py         # GET /languages
-│   │
-│   ├── services/                # Business logic — this is where the pipeline actually lives
-│   │   ├── __init__.py
-│   │   ├── ocr_service.py       # wraps Tesseract/EasyOCR extraction
-│   │   ├── nlp_service.py       # text normalization, language detection
-│   │   ├── glossary_service.py  # medical term detection + protection logic
-│   │   ├── translation_service.py # calls NLLB/HF pipeline or external API
-│   │   └── pipeline.py          # orchestrates: normalize → glossary → translate → structure output
-│   │
-│   ├── database/                # keep as-is — only needed if you persist requests/logs/glossary in DB
-│   │   ├── __init__.py
-│   │   ├── connection.py        # DB engine/session setup
-│   │   └── models.py            # SQLAlchemy models (if you store history, not required for MVP)
-│   │
-│   ├── schemas/                 # Pydantic request/response models — derived from API_CONTRACT.md
-│   │   ├── __init__.py
-│   │   ├── translate.py         # TranslateTextRequest, TranslateResponse, etc.
-│   │   └── errors.py            # ErrorResponse model matching the error format section
-│   │
-│   ├── core/                    # cross-cutting concerns
-│   │   ├── __init__.py
-│   │   ├── exceptions.py        # custom exceptions (OCRExtractionError, UnsupportedLanguageError...)
-│   │   ├── exception_handlers.py # maps exceptions → the standard error JSON shape
-│   │   └── logging.py           # request logging, processing_time_ms tracking
-│   │
+│   ├── config.py
+│   ├── routers/
+│   │   ├── health.py
+│   │   ├── translate.py         # add /translate/structured and /translate/profile routes here
+│   │   └── languages.py
+│   ├── services/
+│   │   ├── ocr_service.py
+│   │   ├── nlp_service.py
+│   │   ├── glossary_service.py
+│   │   ├── translation_service.py
+│   │   └── pipeline.py          # extend with translate_structured() — recursive, structure-preserving
+│   ├── schemas/
+│   │   ├── translate.py         # add TranslateStructuredRequest/Response, TranslateProfileRequest/Response
+│   │   └── errors.py            # add success + request_id fields
+│   ├── core/
+│   │   ├── exceptions.py        # add TextNotFoundError, DocumentUnreadableError, ExternalServiceUnavailableError
+│   │   ├── exception_handlers.py
+│   │   └── logging.py           # log request_id + status only, never content
 │   ├── data/
-│   │   └── medical_glossary.json # your glossary source file (term → protected translation)
-│   │
+│   │   └── medical_glossary.json
 │   └── utils/
-│       ├── __init__.py
-│       ├── file_validation.py   # file type/size checks before OCR
-│       └── text_cleaning.py     # low-level string helpers used by nlp_service
+│       ├── file_validation.py
+│       └── text_cleaning.py
 │
 └── tests/
-    ├── __init__.py
-    ├── conftest.py               # pytest fixtures (test client, sample files)
+    ├── conftest.py
     ├── test_health.py
     ├── test_translate_text.py
     ├── test_translate_document.py
-    ├── test_glossary_regression.py  # the medical term non-regression suite
+    ├── test_translate_structured.py   # new
+    ├── test_translate_profile.py      # new
+    ├── test_glossary_regression.py
     └── fixtures/
         ├── sample_prescription.png
         └── sample_scan.pdf
+```

@@ -17,6 +17,10 @@ ErrorCode = Literal[
     "OCR_EXTRACTION_FAILED",
     "TRANSLATION_ENGINE_ERROR",
     "TRANSLATION_TIMEOUT",
+    "EMPTY_STRUCTURED_CONTENT",
+    "TEXT_NOT_FOUND",
+    "DOCUMENT_UNREADABLE",
+    "EXTERNAL_SERVICE_UNAVAILABLE",
 ]
 
 
@@ -27,6 +31,8 @@ class ErrorDetail(BaseModel):
 
 
 class ErrorResponse(BaseModel):
+    success: Literal[False] = False
+    request_id: str
     error: ErrorDetail
 
     model_config = {
