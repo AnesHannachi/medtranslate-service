@@ -5,8 +5,8 @@ Pydantic models for /translate/text, /translate/document, /health and /languages
 Direct implementation of API_CONTRACT.md — update the contract first if a field changes.
 """
 
-from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from typing import Literal
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---------------------------------------------------------------------------
@@ -23,42 +23,55 @@ class HealthResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class TranslateTextRequest(BaseModel):
+    request_id: str = Field(..., min_length=1, max_length=255)
+    data_type: Literal["medical_text"] = "medical_text"
     text: str = Field(
         ...,
         min_length=1,
         max_length=5000,
         description="Raw text to translate. Whitespace-only strings are rejected.",
     )
-    source_lang: Optional[str] = Field(
+    source_language: str | None = Field(
         default=None,
         min_length=2,
         max_length=2,
         description="ISO 639-1 code, e.g. 'fr'. If omitted, the service auto-detects it.",
     )
-    target_lang: str = Field(
+    target_language: str = Field(
         ...,
         min_length=2,
         max_length=2,
         description="ISO 639-1 code, e.g. 'en'.",
     )
 
+    @field_validator("text")
+    @classmethod
+    def reject_whitespace_only_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Text must not be empty or whitespace-only.")
+        return value
+
 
 class TranslateResponse(BaseModel):
+    success: Literal[True] = True
+    request_id: str
+    data_type: str
     original_text: str
     translated_text: str
-    source_lang: str
-    target_lang: str
-    source_lang_detected: bool
+    source_language: str
+    target_language: str
+    source_language_detected: bool
     confidence: float = Field(..., ge=0.0, le=1.0)
-    source_type: Literal["manual", "ocr"]
+    source_type: Literal["manual", "ocr", "structured", "profile"]
     matched_glossary_terms: list[str] = Field(default_factory=list)
+    translation_skipped: bool = False
     processing_time_ms: int = Field(..., ge=0)
 
     # Only populated for /translate/document responses (OCR path).
     # Use response_model_exclude_none=True in the router so these are
     # omitted entirely from /translate/text responses, per the contract.
-    ocr_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    page_count: Optional[int] = Field(default=None, ge=1)
+    ocr_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    page_count: int | None = Field(default=None, ge=1)
 
     model_config = {
         "json_schema_extra": {
