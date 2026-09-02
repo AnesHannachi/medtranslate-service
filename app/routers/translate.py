@@ -10,6 +10,7 @@ import time
 from fastapi import APIRouter, HTTPException
 
 from app.schemas import TranslateTextRequest, TranslateResponse, ErrorResponse
+from app.services.glossary_service import match_terms
 from app.services.translation_service import translate
 from app.services.nlp_service import detect_language
 
@@ -88,6 +89,9 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         )
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
+    matched_glossary_terms = match_terms(
+        payload.text, source_language, payload.target_language
+    )
 
     return TranslateResponse(
         request_id=payload.request_id,
@@ -99,7 +103,7 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         source_language_detected=source_language_detected,
         confidence=confidence,
         source_type="manual",
-        matched_glossary_terms=[],  # populated in Phase 3
+        matched_glossary_terms=matched_glossary_terms,
         translation_skipped=translation_skipped,
         processing_time_ms=elapsed_ms,
     )
