@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.glossary_service import match_terms
+from app.services.glossary_service import match_terms, protect_terms, restore_terms
 
 
 class GlossaryMatchingTests(unittest.TestCase):
@@ -38,3 +38,14 @@ class GlossaryMatchingTests(unittest.TestCase):
 
     def test_terms_without_a_target_translation_are_not_returned(self) -> None:
         self.assertEqual(match_terms("This is a diabetes case.", "en", "ar"), [])
+
+    def test_protect_then_restore_uses_validated_glossary_translation(self) -> None:
+        protected = protect_terms("A fistula and cancer were found.", "en", "ar")
+
+        self.assertEqual(protected.matched_terms, ["fistula", "cancer"])
+        self.assertNotIn("fistula", protected.masked_text)
+        self.assertNotIn("cancer", protected.masked_text)
+        translated = restore_terms(
+            f"وجد الطبيب {protected.masked_text}", protected.replacements
+        )
+        self.assertIn("ناسور", translated)

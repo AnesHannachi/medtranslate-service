@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, HTTPException
 
 from app.schemas import TranslateTextRequest, TranslateResponse, ErrorResponse
-from app.services.glossary_service import match_terms
+from app.services.glossary_service import protect_terms, restore_terms
 from app.services.translation_service import translate
 from app.services.nlp_service import detect_language
 
@@ -53,13 +53,19 @@ def translate_text_endpoint(payload: TranslateTextRequest):
 
     try:
         translation_skipped = source_language == payload.target_language
+        glossary_protection = protect_terms(
+            payload.text, source_language, payload.target_language
+        )
         if translation_skipped:
             translated_text, confidence = payload.text, 1.0
         else:
             translated_text, confidence = translate(
-                text=payload.text,
+                text=glossary_protection.masked_text,
                 source_lang=source_language,
                 target_lang=payload.target_language,
+            )
+            translated_text = restore_terms(
+                translated_text, glossary_protection.replacements
             )
     except ValueError as e:
         raise HTTPException(
@@ -89,9 +95,6 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         )
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
-    matched_glossary_terms = match_terms(
-        payload.text, source_language, payload.target_language
-    )
 
     return TranslateResponse(
         request_id=payload.request_id,
@@ -103,7 +106,7 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         source_language_detected=source_language_detected,
         confidence=confidence,
         source_type="manual",
-        matched_glossary_terms=matched_glossary_terms,
+        matched_glossary_terms=glossary_protection.matched_terms,
         translation_skipped=translation_skipped,
         processing_time_ms=elapsed_ms,
     )
