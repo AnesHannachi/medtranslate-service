@@ -36,7 +36,7 @@ def _terms_for_languages(source_lang: str, target_lang: str) -> tuple[tuple[str,
     terms: dict[str, tuple[str, str]] = {}
     for canonical_term, translations in _load_glossary().items():
         source_term = canonical_term if source_lang == "en" else translations.get(source_lang)
-        target_term = translations.get(target_lang)
+        target_term = canonical_term if target_lang == "en" else translations.get(target_lang)
         if isinstance(source_term, str) and source_term and isinstance(target_term, str) and target_term:
             terms.setdefault(source_term.casefold(), (source_term, target_term))
     return tuple(sorted(terms.values(), key=lambda pair: len(pair[0]), reverse=True))

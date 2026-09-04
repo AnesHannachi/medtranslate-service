@@ -21,6 +21,16 @@ LANG_CODE_MAP = {
     "en": "eng_Latn",
     "ar": "arb_Arab",
     "es": "spa_Latn",
+    "de": "deu_Latn",
+    "it": "ita_Latn",
+    "pt": "por_Latn",
+    "nl": "nld_Latn",
+    "tr": "tur_Latn",
+    "ru": "rus_Cyrl",
+    "zh": "zho_Hans",
+    "ja": "jpn_Jpan",
+    "ko": "kor_Hang",
+    "hi": "hin_Deva",
 }
 
 
