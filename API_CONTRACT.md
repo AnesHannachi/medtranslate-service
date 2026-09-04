@@ -288,10 +288,24 @@ no reconstruction step afterward.
   "languages": [
     { "code": "fr", "name": "French" },
     { "code": "en", "name": "English" },
-    { "code": "ar", "name": "Arabic" }
+    { "code": "ar", "name": "Arabic" },
+    { "code": "es", "name": "Spanish" },
+    { "code": "de", "name": "German" },
+    { "code": "it", "name": "Italian" },
+    { "code": "pt", "name": "Portuguese" },
+    { "code": "nl", "name": "Dutch" },
+    { "code": "tr", "name": "Turkish" },
+    { "code": "ru", "name": "Russian" },
+    { "code": "zh", "name": "Chinese (Simplified)" },
+    { "code": "ja", "name": "Japanese" },
+    { "code": "ko", "name": "Korean" },
+    { "code": "hi", "name": "Hindi" }
   ]
 }
 ```
+
+Supported language codes: `ar`, `de`, `en`, `es`, `fr`, `hi`, `it`, `ja`, `ko`,
+`nl`, `pt`, `ru`, `tr`, and `zh`.
 
 ---
 
@@ -412,6 +426,7 @@ class ErrorResponse(BaseModel):
 |------------|-----------------------------------------------------------------------------------------------------|
 | —          | Initial contract (v1): `/translate/text`, `/translate/document`, `/health`, `/languages`.           |
 | 2026-08-30 | **v2 corrections against cahier des charges** — see full list below.                                |
+| 2026-09-04 | Added the currently supported NLLB language codes.                                                   |
 
 ---
 
