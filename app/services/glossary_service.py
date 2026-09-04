@@ -83,7 +83,9 @@ def protect_terms(text: str, source_lang: str, target_lang: str) -> GlossaryProt
     masked_text = text
     replacements: dict[str, str] = {}
     for index, (start, end, _, target_term) in reversed(list(enumerate(matches))):
-        token = f"[[GLOSSARY_TERM_{index}]]"
+        # NLLB translates descriptive placeholders such as ``[[GLOSSARY_TERM]]``.
+        # This opaque token was verified to survive Arabic <-> French generation.
+        token = f"MEDTERM{index}X"
         masked_text = masked_text[:start] + token + masked_text[end:]
         replacements[token] = target_term
     return GlossaryProtection(
