@@ -1,0 +1,284 @@
+"""
+app/services/pipeline.py
+
+Structure-preserving translation pipeline — Phase 2, Dev B.
+
+Public API
+----------
+translate_structured(data, source_lang, target_lang, translatable_keys=None)
+    -> StructuredTranslationResult
+
+Design rules (section 7 of the cahier des charges)
+---------------------------------------------------
+* Only string values whose parent key belongs to ``translatable_keys`` are
+  sent to the translation engine.
+* Lists of strings under a translatable key are translated element-by-element
+  (e.g. ``allergies``, ``conditions``).
+* Nesting depth is unlimited — dicts and lists are traversed recursively.
+* The following value types are NEVER sent to the engine, even under a
+  translatable key:
+    - Pure numbers (int / float JSON nodes).
+    - Dates    (ISO 8601, DD/MM/YYYY, DD.MM.YYYY).
+    - Dosages  (number + unit: "5 mg", "10 ml", …).
+    - Codes    (ICD-10-like: "I10", "J45.0"; ATC codes).
+    - Short alphanumeric tokens ("O+", "A1B2C3").
+* Glossary protection (protect_terms / restore_terms) is applied to every
+  string that actually reaches the engine, exactly as in /translate/text.
+* ``translatable_keys`` defaults to ``DEFAULT_TRANSLATABLE_KEYS`` when not
+  provided, which covers the medical fields listed in the cahier des charges.
+* No medical content is ever logged here — only counts and timing.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.services.glossary_service import protect_terms, restore_terms
+from app.services.translation_service import translate as _engine_translate
+
+# ---------------------------------------------------------------------------
+# Default list-whitelist of translatable keys
+# (section 7 of the cahier des charges)
+# ---------------------------------------------------------------------------
+DEFAULT_TRANSLATABLE_KEYS: frozenset[str] = frozenset(
+    {
+        "diagnosis",
+        "treatment",
+        "notes",
+        "note",
+        "condition",
+        "conditions",
+        "allergies",
+        "allergy",
+        "observations",
+        "observation",
+        "summary",
+        "description",
+        "symptom",
+        "symptoms",
+        "medication",
+        "medications",
+        "prescription",
+        "findings",
+        "finding",
+        "reason",
+        "comment",
+        "comments",
+        "complaint",
+        "complaints",
+        "history",
+        "anamnesis",
+    }
+)
+
+# ---------------------------------------------------------------------------
+# Regexes for non-translatable scalar patterns
+# ---------------------------------------------------------------------------
+_DOSAGE_RE = re.compile(
+    r"^\s*\d+(?:[.,]\d+)?\s*"
+    r"(?:mg|g|mcg|µg|ml|l|L|IU|UI|mmol|mmHg|%|u|units?)"
+    r"(?:\s*[/x×]\s*\d+(?:[.,]\d+)?\s*"
+    r"(?:mg|g|mcg|µg|ml|l|L|IU|UI|mmol|mmHg|%|u|units?))?\s*$",
+    re.IGNORECASE,
+)
+_DATE_RE = re.compile(
+    r"^\s*(?:"
+    r"\d{4}-\d{2}-\d{2}"          # ISO 8601
+    r"|\d{2}/\d{2}/\d{4}"          # DD/MM/YYYY
+    r"|\d{2}\.\d{2}\.\d{4}"        # DD.MM.YYYY
+    r")\s*$"
+)
+_CODE_RE = re.compile(
+    r"^\s*(?:"
+    r"[A-Z]\d{2}(?:\.\d+)?"        # ICD-10: I10, J45.0
+    r"|[A-Z]{2,6}\d{2,8}"          # ATC / lab codes
+    r"|[A-Z0-9][+-]"               # Blood groups: O+, A-, B+
+    r")\s*$"
+)
+_PURE_ALPHANUM_RE = re.compile(r"^\s*[A-Za-z0-9_\-/]+\s*$")
+
+
+def _is_non_translatable(value: str) -> bool:
+    """Return True when *value* must be passed through unchanged.
+
+    A value is non-translatable when it matches one of the known patterns for
+    dates, dosages, medical codes, or very short pure-alphanumeric tokens that
+    carry no natural-language meaning.
+    """
+    stripped = value.strip()
+    if not stripped:
+        return True
+    if _DATE_RE.match(stripped):
+        return True
+    if _DOSAGE_RE.match(stripped):
+        return True
+    if _CODE_RE.match(stripped):
+        return True
+    # Short pure-alphanumeric tokens (≤ 6 chars, no spaces) — e.g. "O+", "ID42"
+    if len(stripped) <= 6 and _PURE_ALPHANUM_RE.match(stripped) and " " not in stripped:
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Internal accumulator
+# ---------------------------------------------------------------------------
+@dataclass
+class _Stats:
+    matched_terms: list[str] = field(default_factory=list)
+    confidence_sum: float = 0.0
+    fields_translated: int = 0
+
+
+def _translate_one(
+    text: str,
+    source_lang: str,
+    target_lang: str,
+    stats: _Stats,
+) -> str:
+    """Translate a single string through the glossary pipeline."""
+    if _is_non_translatable(text):
+        return text
+
+    protection = protect_terms(text, source_lang, target_lang)
+    translated, confidence = _engine_translate(
+        text=protection.masked_text,
+        source_lang=source_lang,
+        target_lang=target_lang,
+    )
+    translated = restore_terms(translated, protection.replacements)
+
+    stats.matched_terms.extend(protection.matched_terms)
+    stats.confidence_sum += confidence
+    stats.fields_translated += 1
+    return translated
+
+
+def _recurse(
+    node: Any,
+    parent_key: str | None,
+    source_lang: str,
+    target_lang: str,
+    translatable_keys: frozenset[str],
+    stats: _Stats,
+) -> Any:
+    """Walk *node* recursively and translate eligible string leaves."""
+    if isinstance(node, dict):
+        return {
+            k: _recurse(v, k, source_lang, target_lang, translatable_keys, stats)
+            for k, v in node.items()
+        }
+
+    if isinstance(node, list):
+        # Preserve the parent key so list items under a translatable key
+        # are themselves eligible for translation.
+        return [
+            _recurse(item, parent_key, source_lang, target_lang, translatable_keys, stats)
+            for item in node
+        ]
+
+    if isinstance(node, str) and parent_key in translatable_keys:
+        return _translate_one(node, source_lang, target_lang, stats)
+
+    # int, float, bool, None, or string under a non-translatable key — pass through
+    return node
+
+
+# ---------------------------------------------------------------------------
+# Public result type
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class StructuredTranslationResult:
+    """Aggregated output of :func:`translate_structured`."""
+
+    content: dict | list
+    """Translated payload — identical structure to the input."""
+
+    matched_glossary_terms: list[str]
+    """Deduplicated list of source-language glossary terms that were found."""
+
+    confidence: float
+    """Average translation confidence across all translated fields (0.0–1.0)."""
+
+    fields_translated: int
+    """Number of string values that were actually sent to the engine."""
+
+    translation_skipped: bool
+    """True when source_lang == target_lang (engine was never called)."""
+
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
+def translate_structured(
+    data: dict | list,
+    source_lang: str,
+    target_lang: str,
+    translatable_keys: set[str] | frozenset[str] | None = None,
+) -> StructuredTranslationResult:
+    """Translate translatable leaf values in *data* while preserving its shape.
+
+    Parameters
+    ----------
+    data:
+        Any JSON-serialisable ``dict`` or ``list``, at any nesting depth.
+    source_lang:
+        ISO 639-1 source language code, already validated by the caller.
+    target_lang:
+        ISO 639-1 target language code, already validated by the caller.
+    translatable_keys:
+        Set of JSON keys whose string values are eligible for translation.
+        Defaults to ``DEFAULT_TRANSLATABLE_KEYS`` when ``None``.
+
+    Returns
+    -------
+    StructuredTranslationResult
+        Translated content plus aggregated statistics.
+
+    Raises
+    ------
+    ValueError
+        Propagated from the translation engine when a language pair is not
+        supported.
+    """
+    keys: frozenset[str] = (
+        frozenset(translatable_keys)
+        if translatable_keys is not None
+        else DEFAULT_TRANSLATABLE_KEYS
+    )
+
+    if source_lang == target_lang:
+        return StructuredTranslationResult(
+            content=data,
+            matched_glossary_terms=[],
+            confidence=1.0,
+            fields_translated=0,
+            translation_skipped=True,
+        )
+
+    stats = _Stats()
+    translated = _recurse(data, None, source_lang, target_lang, keys, stats)
+
+    avg_confidence = (
+        stats.confidence_sum / stats.fields_translated
+        if stats.fields_translated > 0
+        else 1.0
+    )
+
+    # Deduplicate while preserving order of first appearance
+    seen: set[str] = set()
+    unique_terms: list[str] = []
+    for term in stats.matched_terms:
+        if term not in seen:
+            seen.add(term)
+            unique_terms.append(term)
+
+    return StructuredTranslationResult(
+        content=translated,
+        matched_glossary_terms=unique_terms,
+        confidence=round(avg_confidence, 4),
+        fields_translated=stats.fields_translated,
+        translation_skipped=False,
+    )
