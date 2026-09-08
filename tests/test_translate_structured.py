@@ -23,7 +23,7 @@ from unittest.mock import patch, call
 import pytest
 
 from app.services.pipeline import (
-    translate_structured,
+    translate_structured_detailed as translate_structured,
     DEFAULT_TRANSLATABLE_KEYS,
     StructuredTranslationResult,
     _is_non_translatable,
