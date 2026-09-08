@@ -58,8 +58,6 @@ DEFAULT_TRANSLATABLE_KEYS: frozenset[str] = frozenset(
         "description",
         "symptom",
         "symptoms",
-        "medication",
-        "medications",
         "prescription",
         "findings",
         "finding",
