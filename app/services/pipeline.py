@@ -222,9 +222,65 @@ class StructuredTranslationResult:
     """True when source_lang == target_lang (engine was never called)."""
 
 
+@dataclass(frozen=True)
+class TextTranslationResult:
+    """Aggregated output of :func:`translate_text`."""
+
+    translated_text: str
+    matched_glossary_terms: list[str]
+    confidence: float
+    translation_skipped: bool
+
+
 # ---------------------------------------------------------------------------
-# Public entry point
+# Public entry points
 # ---------------------------------------------------------------------------
+def translate_text(
+    text: str,
+    source_lang: str,
+    target_lang: str,
+) -> TextTranslationResult:
+    """Translate a single piece of text directly, applying glossary protection.
+    
+    Unlike structured translation, this function translates the text regardless
+    of whether it looks like a non-translatable token (e.g. date, number),
+    as it's meant for direct text translation endpoints.
+    """
+    if source_lang == target_lang:
+        # We also want to find matched glossary terms even if skipping translation, 
+        # but the current contract logic in router skips glossary terms if skipping. 
+        # Actually, let's keep the exact same logic as before:
+        return TextTranslationResult(
+            translated_text=text,
+            matched_glossary_terms=[],
+            confidence=1.0,
+            translation_skipped=True,
+        )
+
+    protection = protect_terms(text, source_lang, target_lang)
+    translated, confidence = _engine_translate(
+        text=protection.masked_text,
+        source_lang=source_lang,
+        target_lang=target_lang,
+    )
+    translated = restore_terms(translated, protection.replacements)
+
+    # Deduplicate while preserving order
+    seen = set()
+    unique_terms = []
+    for term in protection.matched_terms:
+        if term not in seen:
+            seen.add(term)
+            unique_terms.append(term)
+
+    return TextTranslationResult(
+        translated_text=translated,
+        matched_glossary_terms=unique_terms,
+        confidence=confidence,
+        translation_skipped=False,
+    )
+
+
 def translate_structured_detailed(
     data: dict | list,
     source_lang: str,

@@ -18,10 +18,8 @@ from app.schemas import (
     TranslateProfileResponse,
     ErrorResponse,
 )
-from app.services.glossary_service import protect_terms, restore_terms
-from app.services.translation_service import translate
 from app.services.nlp_service import detect_language
-from app.services.pipeline import translate_structured_detailed
+from app.services.pipeline import translate_structured_detailed, translate_text
 
 router = APIRouter(prefix="/api/v1", tags=["translate"])
 
@@ -72,21 +70,11 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         source_language_detected = True
 
     try:
-        translation_skipped = source_language == payload.target_language
-        glossary_protection = protect_terms(
-            payload.text, source_language, payload.target_language
+        result = translate_text(
+            text=payload.text,
+            source_lang=source_language,
+            target_lang=payload.target_language,
         )
-        if translation_skipped:
-            translated_text, confidence = payload.text, 1.0
-        else:
-            translated_text, confidence = translate(
-                text=glossary_protection.masked_text,
-                source_lang=source_language,
-                target_lang=payload.target_language,
-            )
-            translated_text = restore_terms(
-                translated_text, glossary_protection.replacements
-            )
     except ValueError as e:
         raise HTTPException(
             status_code=422,
@@ -110,14 +98,14 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         request_id=payload.request_id,
         data_type=payload.data_type,
         original_text=payload.text,
-        translated_text=translated_text,
+        translated_text=result.translated_text,
         source_language=source_language,
         target_language=payload.target_language,
         source_language_detected=source_language_detected,
-        confidence=confidence,
+        confidence=result.confidence,
         source_type="manual",
-        matched_glossary_terms=glossary_protection.matched_terms,
-        translation_skipped=translation_skipped,
+        matched_glossary_terms=result.matched_glossary_terms,
+        translation_skipped=result.translation_skipped,
         processing_time_ms=elapsed_ms,
     )
 
