@@ -57,6 +57,8 @@ def translate(text: str, source_lang: str, target_lang: str) -> tuple[str, float
         **inputs,
         forced_bos_token_id=forced_bos_token_id,
         max_length=512,
+        num_beams=4,
+        early_stopping=True,
     )
 
     translated_text = tokenizer.batch_decode(generated_tokens, skip_special_tokens=True)[0]

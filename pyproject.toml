@@ -5,7 +5,9 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.141.1",
     "langdetect>=1.0.9",
+    "python-levenshtein>=0.27.4",
     "sentencepiece>=0.2.2",
+    "thefuzz>=0.22.1",
     "torch>=2.13.0",
     "transformers>=5.15.0",
 ]
