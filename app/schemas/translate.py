@@ -101,6 +101,52 @@ class TranslateResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# POST /translate/structured
+# ---------------------------------------------------------------------------
+
+class TranslateStructuredRequest(BaseModel):
+    request_id: str = Field(..., min_length=1, max_length=255)
+    data_type: Literal["structured"] = "structured"
+    source_language: str = Field(
+        ...,
+        min_length=2,
+        max_length=2,
+        description="ISO 639-1 code, e.g. 'fr'. Required — auto-detection is not supported for structured payloads.",
+    )
+    target_language: str = Field(
+        ...,
+        min_length=2,
+        max_length=2,
+        description="ISO 639-1 code, e.g. 'en'.",
+    )
+    content: dict = Field(
+        ...,
+        description="Any JSON object, any depth. Only string values under recognised medical keys are translated.",
+    )
+
+    @field_validator("content")
+    @classmethod
+    def reject_empty_content(cls, value: dict) -> dict:
+        if not value:
+            raise ValueError("content must not be empty.")
+        return value
+
+
+class TranslateStructuredResponse(BaseModel):
+    success: Literal[True] = True
+    request_id: str
+    data_type: str
+    source_language: str
+    target_language: str
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    source_type: Literal["structured"] = "structured"
+    matched_glossary_terms: list[str] = Field(default_factory=list)
+    translation_skipped: bool = False
+    processing_time_ms: int = Field(..., ge=0)
+    content: dict
+
+
+# ---------------------------------------------------------------------------
 # GET /languages
 # ---------------------------------------------------------------------------
 

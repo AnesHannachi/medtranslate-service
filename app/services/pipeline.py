@@ -143,12 +143,21 @@ def _translate_one(
         return text
 
     protection = protect_terms(text, source_lang, target_lang)
-    translated, confidence = _engine_translate(
-        text=protection.masked_text,
-        source_lang=source_lang,
-        target_lang=target_lang,
-    )
-    translated = restore_terms(translated, protection.replacements)
+
+    # Shortcut: if the string is purely and solely a matched glossary term,
+    # bypass NLLB entirely — we already have the certified medical translation.
+    # This prevents NLLB from hallucinating when fed an isolated dummy token (MEDTERM0X).
+    stripped_mask = protection.masked_text.strip()
+    if stripped_mask in protection.replacements:
+        translated = protection.replacements[stripped_mask]
+        confidence = 1.0
+    else:
+        translated, confidence = _engine_translate(
+            text=protection.masked_text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+        )
+        translated = restore_terms(translated, protection.replacements)
 
     stats.matched_terms.extend(protection.matched_terms)
     stats.confidence_sum += confidence
