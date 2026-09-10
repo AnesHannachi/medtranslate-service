@@ -25,7 +25,7 @@ from app.schemas import (
     TranslateStructuredResponse,
     ErrorResponse,
 )
-from app.services.pipeline import translate_structured
+from app.services.pipeline import translate_structured_detailed
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def translate_structured_endpoint(payload: TranslateStructuredRequest):
     start = time.perf_counter()
 
     try:
-        result = translate_structured(
+        result = translate_structured_detailed(
             data=payload.content,
             source_lang=payload.source_language,
             target_lang=payload.target_language,
