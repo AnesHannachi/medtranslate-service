@@ -41,6 +41,3 @@ __all__ = [
     "ErrorDetail",
     "ErrorResponse",
 ]
-
-    "ErrorResponse",
-]

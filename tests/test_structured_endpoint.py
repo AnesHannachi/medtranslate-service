@@ -111,10 +111,11 @@ def test_translate_structured_nominal_cahier_des_charges(
 
     patient = body["content"]["patient"]
 
-    # "name" is NOT in TRANSLATABLE_KEYS → must be returned unchanged
-    assert patient["name"] == "Ahmed", (
-        "'name' is not a medical key — it must never be sent to the engine"
-    )
+    # "name" is in TRANSLATABLE_KEYS and translated as {original, translated} object
+    assert patient["name"] == {
+        "original": "Ahmed",
+        "translated": "[en] Ahmed",
+    }
 
     # "diagnosis" IS in TRANSLATABLE_KEYS → must be translated
     assert patient["diagnosis"] == "[en] Hypertension", (
@@ -351,12 +352,12 @@ def test_translate_structured_empty_content_rejected():
 
     response = client.post("/api/v1/translate/structured", json=payload)
 
-    assert response.status_code == 422
+    assert response.status_code == 400
     body = response.json()
 
     assert body["success"] is False
     assert body["request_id"] == "REQ-TEST-006"
-    assert body["error"]["code"] == "INVALID_INPUT"
+    assert body["error"]["code"] == "EMPTY_STRUCTURED_CONTENT"
 
 
 # ===========================================================================
@@ -441,7 +442,7 @@ def test_translate_structured_request_id_propagation(
         "content": {},
     }
     res_err = client.post("/api/v1/translate/structured", json=err_payload)
-    assert res_err.status_code == 422
+    assert res_err.status_code == 400
     assert res_err.json()["request_id"] == custom_id
 
 

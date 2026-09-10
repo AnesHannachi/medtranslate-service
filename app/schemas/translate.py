@@ -162,13 +162,6 @@ class TranslateStructuredRequest(BaseModel):
         description="Any JSON object, any depth. Only string values under recognised medical keys are translated.",
     )
 
-    @field_validator("content")
-    @classmethod
-    def reject_empty_content(cls, value: dict) -> dict:
-        if not value:
-            raise ValueError("content must not be empty.")
-        return value
-
 
 class TranslateStructuredResponse(BaseModel):
     success: Literal[True] = True
