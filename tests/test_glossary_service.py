@@ -7,23 +7,28 @@ class GlossaryMatchingTests(unittest.TestCase):
     def test_medical_terms_are_detected(self) -> None:
         cases = [
             ("The patient has diabetes.", "diabetes"),
-            ("Cancer screening is planned.", "Cancer"),
+            ("Cancer screening is planned.", "cancer"),
             ("The inflammation is severe.", "inflammation"),
             ("This syndrome requires monitoring.", "syndrome"),
             ("The patient reports colic.", "colic"),
             ("A fistula was observed.", "fistula"),
             ("The cyst is benign.", "cyst"),
-            ("Paralysis occurred after the stroke.", "Paralysis"),
+            ("Paralysis occurred after the stroke.", "paralysis"),
             ("The hernia needs surgery.", "hernia"),
             ("The patient has hypothermia.", "hypothermia"),
-            ("Rehabilitation starts tomorrow.", "Rehabilitation"),
-            ("Catheterization was successful.", "Catheterization"),
-            ("Thoracentesis was performed.", "Thoracentesis"),
+            ("Rehabilitation starts tomorrow.", "rehabilitation"),
+            ("Catheterization was successful.", "catheterization"),
+            ("Thoracentesis was performed.", "thoracentesis"),
             ("The diagnosis is metastasis.", "metastasis"),
             ("She has an acute abdomen.", "acute abdomen"),
             ("This is a chronic condition.", "chronic condition"),
             ("The seizure lasted two minutes.", "seizure"),
             ("A bone marrow failure was diagnosed.", "bone marrow failure"),
+            # Fuzzy matching tests (typos/variations)
+            ("The patient has hypertenssion.", "hypertension"),
+            ("She is suffering from a fistla.", "fistula"),
+            ("Patient has diabtes.", "diabetes"),
+            ("The inflamation is severe.", "inflammation"),
         ]
 
         for text, expected in cases:
