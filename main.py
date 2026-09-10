@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.routers.translate import router as translate_router
+from app.routers.structured import router as structured_router
 from app.schemas import HealthResponse
 
 app = FastAPI()
@@ -55,3 +56,4 @@ async def root():
 
 
 app.include_router(translate_router)
+app.include_router(structured_router)

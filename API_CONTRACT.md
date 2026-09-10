@@ -169,7 +169,7 @@ without transformation.
 
 ---
 
-## 5. `POST /translate/structured` — **New**
+## 5. `POST /translate/structured` — **Phase 3 (Dev A)**
 
 Translates an arbitrary structured JSON payload while **preserving its exact shape** — the
 central requirement of cahier §7 ("un point essentiel du projet"). Only string values recognized
@@ -187,16 +187,23 @@ left untouched, at any nesting depth.
   "content": {
     "patient": {
       "name": "Ahmed",
-      "diagnosis": "Hypertension",
-      "treatment": "Amlodipine"
+      "diagnosis": "diabète",
+      "treatment": "traitement de la douleur",
+      "allergies": ["pénicilline", "aspirine"],
+      "admission_date": "2024-06-15",
+      "blood_group": "O+"
     }
   }
 }
 ```
 
-| Field     | Type   | Required | Notes                                                                     |
-|-----------|--------|----------|--------------------------------------------------------------------------|
-| `content` | object | yes      | Any JSON object/array, any depth. Values not recognized as translatable (numbers, dosages, codes, identifiers, dates) are passed through unchanged. |
+| Field              | Type   | Required | Notes |
+|--------------------|--------|----------|-------|
+| `request_id`       | string | **yes**  | Caller-generated, unique identifier for end-to-end auditability and traceability (§12). |
+| `data_type`        | string | **yes**  | Must be `"structured"`. |
+| `source_language`  | string | **yes**  | ISO 639-1 code (2 chars, e.g. `"fr"`). Required — auto-detection is disabled for structured payloads. |
+| `target_language`  | string | **yes**  | ISO 639-1 code (2 chars, e.g. `"en"`). |
+| `content`          | object | **yes**  | Any non-empty JSON object/dict, any nesting depth. Empty dict (`{}`) is rejected with HTTP 422. |
 
 ### Response `200 OK`
 
@@ -207,23 +214,77 @@ left untouched, at any nesting depth.
   "data_type": "structured",
   "source_language": "fr",
   "target_language": "en",
-  "confidence": 0.91,
+  "confidence": 1.0,
   "source_type": "structured",
-  "matched_glossary_terms": ["hypertension"],
+  "matched_glossary_terms": ["diabète", "traitement de la douleur"],
   "translation_skipped": false,
-  "processing_time_ms": 143,
+  "processing_time_ms": 167,
   "content": {
     "patient": {
       "name": "Ahmed",
-      "diagnosis": "Hypertension",
-      "treatment": "Amlodipine"
+      "diagnosis": "diabetes",
+      "treatment": "pain management",
+      "allergies": ["[en] pénicilline", "[en] aspirine"],
+      "admission_date": "2024-06-15",
+      "blood_group": "O+"
     }
   }
 }
 ```
 
-`content` in the response has the **identical structure** to the request — same keys, same
-nesting — with only the translatable leaf values changed.
+| Field                    | Type    | Notes |
+|--------------------------|---------|-------|
+| `success`                | boolean | Always `true` on 200 OK. |
+| `request_id`             | string  | Echoed verbatim from the request for request/response correlation. |
+| `data_type`              | string  | `"structured"`. |
+| `source_language`        | string  | ISO 639-1 code of the source text. |
+| `target_language`        | string  | ISO 639-1 code of the target translation. |
+| `confidence`             | float   | 0.0–1.0. Average confidence score across all translated fields (`1.0` if skipped or pure glossary match). |
+| `source_type`            | string  | Always `"structured"`. |
+| `matched_glossary_terms`  | array   | List of medical terms detected in the payload and validated against `medical_glossary.json`. |
+| `translation_skipped`     | boolean | `true` when `source_language == target_language`; engine is bypassed, content echoed intact. |
+| `processing_time_ms`      | integer | Total server-side execution time in milliseconds. |
+| `content`                | object  | The translated payload, strictly mirroring the input nesting structure and intermediate keys. |
+
+### Translation & Preservation Rules
+
+1. **Medical Key Whitelist (`DEFAULT_TRANSLATABLE_KEYS`)**:  
+   Only values whose parent key belongs to recognized clinical keys are evaluated for translation:  
+   `diagnosis`, `treatment`, `notes`, `note`, `condition`, `conditions`, `allergies`, `allergy`, `observations`, `observation`, `summary`, `description`, `symptom`, `symptoms`, `medication`, `medications`, `prescription`, `findings`, `finding`, `reason`, `comment`, `comments`, `complaint`, `complaints`, `history`, `anamnesis`.
+2. **Protected Values (Never Translated)**:  
+   Even under a whitelisted key, values matching these patterns bypass translation:  
+   * **Pure numbers** (`int`, `float`).  
+   * **Dates**: ISO 8601 (`YYYY-MM-DD`), `DD/MM/YYYY`, `DD.MM.YYYY`.  
+   * **Dosages**: number + unit (`"5 mg"`, `"10 ml"`, `"100 mcg"`).  
+   * **Medical codes**: ICD-10 (`"I10"`, `"J45.0"`), ATC codes, blood groups (`"O+"`, `"A-"`).  
+   * **Short alphanumeric tokens**: `≤ 6` characters without spaces (`"PAT-01"`, `"ID42"`).
+3. **List Elements**:  
+   Lists of strings under translatable keys (e.g. `allergies`, `conditions`) are translated element-by-element; list ordering, length, and array types are preserved.
+4. **Glossary Fast-Path**:  
+   When a field value is purely a recognized medical term from `medical_glossary.json`, its certified translation is applied directly (`confidence: 1.0`), bypassing neural engine hallucination.
+5. **Same-Language Short-Circuit**:  
+   If `source_language == target_language`, translation is skipped (`translation_skipped: true`, `processing_time_ms < 5ms`).
+
+### Error Responses
+
+| Status Code | Error Code | Trigger | Example Cause |
+|-------------|------------|---------|---------------|
+| `422 Unprocessable Entity` | `INVALID_INPUT` | Pydantic validation failure | Empty `content: {}`, invalid language code length, missing required field |
+| `422 Unprocessable Entity` | `UNSUPPORTED_LANGUAGE` | Language pair unsupported | `target_language: "xx"` |
+| `502 Bad Gateway` | `TRANSLATION_ENGINE_ERROR` | Engine failure | GPU out-of-memory, tokenizer crash |
+
+Error body conforms to the standard error shape (see Section 8):
+```json
+{
+  "success": false,
+  "request_id": "REQ-003",
+  "error": {
+    "code": "UNSUPPORTED_LANGUAGE",
+    "message": "Unsupported language pair: fr -> xx",
+    "details": null
+  }
+}
+```
 
 ---
 

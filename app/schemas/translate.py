@@ -91,20 +91,8 @@ class TranslateResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# POST /translate/document
-# ---------------------------------------------------------------------------
-# No request model here on purpose: this endpoint takes multipart/form-data
-# (a file + form fields), which FastAPI handles via UploadFile / Form(...)
-# parameters directly in the router — not through a BaseModel.
-# The response reuses TranslateResponse above, with ocr_confidence and
-# page_count populated.
-
-
-# ---------------------------------------------------------------------------
 # POST /translate/document — output_format: "reconstruction" (§4a)
 # ---------------------------------------------------------------------------
-# MS3-compatible format: a list of {page, type, original, translated} items.
-# Activated via output_format="reconstruction" on /translate/document.
 
 class ReconstructionContentItem(BaseModel):
     """A single text block with page/position info for the reconstruction MS."""
@@ -157,12 +145,29 @@ class TranslateStructuredRequest(BaseModel):
 
     request_id: str = Field(..., min_length=1, max_length=255)
     data_type: Literal["structured"] = "structured"
-    source_language: str = Field(..., min_length=2, max_length=2)
-    target_language: str = Field(..., min_length=2, max_length=2)
+    source_language: str = Field(
+        ...,
+        min_length=2,
+        max_length=2,
+        description="ISO 639-1 code, e.g. 'fr'. Required — auto-detection is not supported for structured payloads.",
+    )
+    target_language: str = Field(
+        ...,
+        min_length=2,
+        max_length=2,
+        description="ISO 639-1 code, e.g. 'en'.",
+    )
     content: dict = Field(
         ...,
-        description="Any JSON object, any depth. Non-translatable values are passed through.",
+        description="Any JSON object, any depth. Only string values under recognised medical keys are translated.",
     )
+
+    @field_validator("content")
+    @classmethod
+    def reject_empty_content(cls, value: dict) -> dict:
+        if not value:
+            raise ValueError("content must not be empty.")
+        return value
 
 
 class TranslateStructuredResponse(BaseModel):
@@ -258,6 +263,7 @@ class TranslateProfileResponse(BaseModel):
             }
         }
     }
+
 
 # ---------------------------------------------------------------------------
 # GET /languages
