@@ -6,7 +6,7 @@ Structure-preserving translation pipeline — Phase 2, Dev B.
 Public API
 ----------
 translate_structured(data, source_lang, target_lang, translatable_keys=None)
-    -> StructuredTranslationResult
+    -> dict | list
 
 Design rules (section 7 of the cahier des charges)
 ---------------------------------------------------
@@ -95,17 +95,28 @@ _CODE_RE = re.compile(
     r"[A-Z]\d{2}(?:\.\d+)?"        # ICD-10: I10, J45.0
     r"|[A-Z]{2,6}\d{2,8}"          # ATC / lab codes
     r"|[A-Z0-9][+-]"               # Blood groups: O+, A-, B+
+    r"|(?=[A-Z0-9]{3,12}$)(?=.*[A-Z])(?=.*\d)[A-Z0-9]+"  # A1B2C3
     r")\s*$"
 )
-_PURE_ALPHANUM_RE = re.compile(r"^\s*[A-Za-z0-9_\-/]+\s*$")
+_NUMBER_RE = re.compile(r"^\s*[+-]?\d+(?:[.,]\d+)?\s*$")
+_IDENTIFIER_RE = re.compile(
+    r"^\s*(?:"
+    r"[A-Z]{2,16}-\d{1,16}"  # PAT-001, VISIT-42
+    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"  # UUID
+    r")\s*$",
+    re.IGNORECASE,
+)
 
 
 def _is_non_translatable(value: str) -> bool:
     """Return True when *value* must be passed through unchanged.
 
     A value is non-translatable when it matches one of the known patterns for
-    dates, dosages, medical codes, or very short pure-alphanumeric tokens that
-    carry no natural-language meaning.
+    numbers, dates, dosages, medical codes, or explicit identifiers.
+
+    There is deliberately no generic "short word" rule. Natural-language
+    medical values such as ``cancer``, ``asthme`` or ``sepsis`` may be short
+    and must remain eligible under a whitelisted key.
     """
     stripped = value.strip()
     if not stripped:
@@ -114,10 +125,12 @@ def _is_non_translatable(value: str) -> bool:
         return True
     if _DOSAGE_RE.match(stripped):
         return True
+    if _NUMBER_RE.match(stripped):
+        return True
     if _CODE_RE.match(stripped):
         return True
     # Short pure-alphanumeric tokens (≤ 6 chars, no spaces) — e.g. "O+", "ID42"
-    if len(stripped) <= 6 and _PURE_ALPHANUM_RE.match(stripped) and " " not in stripped:
+    if _IDENTIFIER_RE.match(stripped):
         return True
     return False
 
@@ -221,13 +234,17 @@ class StructuredTranslationResult:
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
-def translate_structured(
+def translate_structured_detailed(
     data: dict | list,
     source_lang: str,
     target_lang: str,
     translatable_keys: set[str] | frozenset[str] | None = None,
 ) -> StructuredTranslationResult:
-    """Translate translatable leaf values in *data* while preserving its shape.
+    """Translate translatable leaf values and return content plus metadata.
+
+    This detailed variant supports a future HTTP response, which needs
+    aggregate confidence and glossary matches. ``translate_structured`` below
+    is the public Dev B API and returns only the translated JSON structure.
 
     Parameters
     ----------
@@ -252,6 +269,9 @@ def translate_structured(
         Propagated from the translation engine when a language pair is not
         supported.
     """
+    if not isinstance(data, (dict, list)):
+        raise TypeError("data must be a dict or list")
+
     keys: frozenset[str] = (
         frozenset(translatable_keys)
         if translatable_keys is not None
@@ -291,3 +311,26 @@ def translate_structured(
         fields_translated=stats.fields_translated,
         translation_skipped=False,
     )
+
+
+def translate_structured(
+    data: dict | list,
+    source_lang: str,
+    target_lang: str,
+    translatable_keys: set[str] | frozenset[str] | None = None,
+) -> dict | list:
+    """Translate nested JSON while preserving its exact shape.
+
+    The eligibility rule is a whitelist: only strings directly under keys in
+    ``translatable_keys`` are candidates. When no whitelist is supplied, the
+    documented ``DEFAULT_TRANSLATABLE_KEYS`` is used. Keys, numbers, dates,
+    identifiers, dosages, units and codes are never modified. List elements
+    inherit their parent key, so a value such as ``allergies: ["..."]`` is
+    translated element by element without changing the list.
+    """
+    return translate_structured_detailed(
+        data,
+        source_lang,
+        target_lang,
+        translatable_keys,
+    ).content
