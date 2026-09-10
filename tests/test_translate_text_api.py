@@ -16,9 +16,8 @@ class TranslateTextApiTests(unittest.TestCase):
             if source_lang not in supported_languages or target_lang not in supported_languages:
                 raise ValueError(f"Unsupported language pair: {source_lang} -> {target_lang}")
             return text, 0.9
-
         self.translate_patcher = patch(
-            "app.routers.translate.translate",
+            "app.services.pipeline._engine_translate",
             side_effect=fake_translate,
         )
         self.translate_patcher.start()

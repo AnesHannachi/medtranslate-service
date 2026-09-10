@@ -10,8 +10,12 @@ from app.schemas.translate import (
     HealthResponse,
     TranslateTextRequest,
     TranslateResponse,
+    ReconstructionContentItem,
+    DocumentReconstructionResponse,
     TranslateStructuredRequest,
     TranslateStructuredResponse,
+    TranslateProfileRequest,
+    TranslateProfileResponse,
     LanguageItem,
     LanguagesResponse,
 )
@@ -25,11 +29,18 @@ __all__ = [
     "HealthResponse",
     "TranslateTextRequest",
     "TranslateResponse",
+    "ReconstructionContentItem",
+    "DocumentReconstructionResponse",
     "TranslateStructuredRequest",
     "TranslateStructuredResponse",
+    "TranslateProfileRequest",
+    "TranslateProfileResponse",
     "LanguageItem",
     "LanguagesResponse",
     "ErrorCode",
     "ErrorDetail",
+    "ErrorResponse",
+]
+
     "ErrorResponse",
 ]

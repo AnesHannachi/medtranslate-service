@@ -5,7 +5,7 @@ term equivalent for one or more ISO 639-1 languages.
 """
 
 import json
-import re
+import regex as re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -43,12 +43,23 @@ def _terms_for_languages(source_lang: str, target_lang: str) -> tuple[tuple[str,
 
 
 def _find_terms(text: str, source_lang: str, target_lang: str) -> list[tuple[int, int, str, str]]:
-    """Find non-overlapping glossary terms in their order of appearance."""
+    """Find non-overlapping glossary terms in their order of appearance, using fuzzy matching."""
     candidates: list[tuple[int, int, str, str]] = []
     for source_term, target_term in _terms_for_languages(source_lang, target_lang):
-        pattern = re.compile(r"(?<!\w)" + re.escape(source_term) + r"(?!\w)", re.IGNORECASE)
+        max_errors = 0
+        if len(source_term) > 8:
+            max_errors = 2
+        elif len(source_term) > 4:
+            max_errors = 1
+
+        if max_errors > 0:
+            # (?b) enables BEST match mode in regex module
+            pattern = re.compile(r"(?b)(?<!\w)(?:" + re.escape(source_term) + r"){e<=" + str(max_errors) + r"}(?!\w)", re.IGNORECASE)
+        else:
+            pattern = re.compile(r"(?<!\w)" + re.escape(source_term) + r"(?!\w)", re.IGNORECASE)
+            
         candidates.extend(
-            (match.start(), match.end(), match.group(0), target_term)
+            (match.start(), match.end(), source_term, target_term)
             for match in pattern.finditer(text)
         )
 

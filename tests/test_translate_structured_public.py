@@ -36,7 +36,10 @@ def test_exact_cahier_des_charges_example_returns_a_dict(mock_restore, mock_prot
     assert isinstance(result, dict)
     assert result == {
         "patient": {
-            "name": "Ahmed",
+            "name": {
+                "original": "Ahmed",
+                "translated": "[en] Ahmed"
+            },
             "diagnosis": "[en] Hypertension",
             "treatment": "[en] Amlodipine",
         }

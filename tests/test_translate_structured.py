@@ -133,8 +133,11 @@ class TestTranslateStructured:
         result = translate_structured(data, "fr", "en")
 
         assert isinstance(result, StructuredTranslationResult)
-        # name is NOT in TRANSLATABLE_KEYS — must be unchanged
-        assert result.content["patient"]["name"] == "Ahmed"
+        # name is in TRANSLATABLE_KEYS and is translated as an object
+        assert result.content["patient"]["name"] == {
+            "original": "Ahmed",
+            "translated": "[en] Ahmed"
+        }
         # diagnosis and treatment are translatable
         assert result.content["patient"]["diagnosis"] == "[en] Hypertension"
         assert result.content["patient"]["treatment"] == "[en] Amlodipine"
@@ -279,7 +282,7 @@ class TestTranslateStructured:
     @patch(_PROTECT, side_effect=_protect_noop)
     @patch(_RESTORE, side_effect=_restore_noop)
     def test_no_translatable_fields_confidence_is_1(self, mock_restore, mock_protect, mock_engine):
-        data = {"name": "Ahmed", "age": 30}
+        data = {"city": "Paris", "age": 30}
         result = translate_structured(data, "fr", "en")
 
         assert result.fields_translated == 0
