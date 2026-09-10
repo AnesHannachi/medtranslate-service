@@ -60,9 +60,12 @@ def test_structured_happy_path(mock_restore, mock_protect, mock_engine):
     assert isinstance(body["confidence"], float)
     assert isinstance(body["processing_time_ms"], int)
 
-    # Structure preserved — name untouched (not a translatable key)
+    # Structure preserved — name translated into object
     content = body["content"]
-    assert content["patient"]["name"] == "Ahmed"
+    assert content["patient"]["name"] == {
+        "original": "Ahmed",
+        "translated": "[en] Ahmed"
+    }
     # Translatable keys translated
     assert content["patient"]["diagnosis"] == "[en] Hypertension"
     assert content["patient"]["treatment"] == "[en] Amlodipine"

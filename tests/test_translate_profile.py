@@ -63,8 +63,11 @@ def test_profile_happy_path(mock_restore, mock_protect, mock_engine):
     assert isinstance(body["processing_time_ms"], int)
 
     content = body["content"]
-    # patient_name is not a translatable key — passed through
-    assert content["patient_name"] == "Mohamed Ben Ali"
+    # patient_name is translated and returned as an object with original and translated
+    assert content["patient_name"] == {
+        "original": "Mohamed Ben Ali",
+        "translated": "[en] Mohamed Ben Ali",
+    }
     # blood_group matched by code regex — passed through
     assert content["blood_group"] == "O+"
     # allergies and conditions ARE translatable keys
