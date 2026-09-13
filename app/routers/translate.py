@@ -2,12 +2,19 @@
 app/routers/translate.py
 
 HTTP layer only — no business logic. Delegates to services/,
-and translates exceptions into the ErrorResponse shape from
+and translates exceptions into typed domain errors that the global
+handler in main.py formats into the ErrorResponse shape from
 API_CONTRACT.md section 8.
+
+Phase 4: replaced all manual HTTPException + dict construction with
+typed exceptions from app.core.exceptions. Error messages are sanitized
+to never include raw exception strings (which could leak internal details
+or medical content).
 """
 
 import time
-from fastapi import APIRouter, HTTPException
+
+from fastapi import APIRouter
 
 from app.schemas import (
     TranslateTextRequest,
@@ -18,22 +25,16 @@ from app.schemas import (
     TranslateProfileResponse,
     ErrorResponse,
 )
+from app.core.exceptions import (
+    UnsupportedLanguageError,
+    TranslationEngineError,
+    EmptyStructuredContentError,
+    InvalidInputError,
+)
 from app.services.nlp_service import detect_language
 from app.services.pipeline import translate_structured_detailed, translate_text
 
 router = APIRouter(prefix="/api/v1", tags=["translate"])
-
-
-# ---------------------------------------------------------------------------
-# Helper: build a contract-compliant error dict
-# ---------------------------------------------------------------------------
-def _error_detail(request_id: str, code: str, message: str) -> dict:
-    """Build the error payload expected by the exception handler."""
-    return {
-        "success": False,
-        "request_id": request_id,
-        "error": {"code": code, "message": message, "details": None},
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +48,7 @@ def _error_detail(request_id: str, code: str, message: str) -> dict:
         400: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         502: {"model": ErrorResponse},
+        504: {"model": ErrorResponse},
     },
 )
 def translate_text_endpoint(payload: TranslateTextRequest):
@@ -58,13 +60,9 @@ def translate_text_endpoint(payload: TranslateTextRequest):
     if not source_language:
         detected = detect_language(payload.text)
         if not detected:
-            raise HTTPException(
-                status_code=400,
-                detail=_error_detail(
-                    payload.request_id,
-                    "INVALID_INPUT",
-                    "Could not auto-detect source language.",
-                ),
+            raise InvalidInputError(
+                "Could not auto-detect source language.",
+                request_id=payload.request_id,
             )
         source_language = detected
         source_language_detected = True
@@ -75,22 +73,17 @@ def translate_text_endpoint(payload: TranslateTextRequest):
             source_lang=source_language,
             target_lang=payload.target_language,
         )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=422,
-            detail=_error_detail(
-                payload.request_id, "UNSUPPORTED_LANGUAGE", str(e)
-            ),
+    except ValueError:
+        raise UnsupportedLanguageError(
+            f"Unsupported language pair: {source_language} -> {payload.target_language}",
+            request_id=payload.request_id,
         )
-    except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=_error_detail(
-                payload.request_id,
-                "TRANSLATION_ENGINE_ERROR",
-                f"Translation engine failed: {e}",
-            ),
-        )
+    except UnsupportedLanguageError:
+        raise
+    except Exception:
+        # Never expose raw exception details — they could contain model
+        # internals or fragments of medical text (§13).
+        raise TranslationEngineError(request_id=payload.request_id)
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
@@ -120,21 +113,24 @@ def translate_text_endpoint(payload: TranslateTextRequest):
         400: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         502: {"model": ErrorResponse},
+        504: {"model": ErrorResponse},
     },
 )
 def translate_structured_endpoint(payload: TranslateStructuredRequest):
+    """Translate an arbitrarily nested JSON payload while preserving its shape.
+
+    Only string values whose parent key belongs to the medical whitelist
+    (e.g. ``diagnosis``, ``treatment``, ``notes``, ``allergies`` …) are sent
+    to the translation engine. All other values — names, dates, dosages,
+    codes, identifiers — are passed through unchanged.
+
+    See ``app/services/pipeline.py`` for the full whitelist and filtering rules.
+    """
     start = time.perf_counter()
 
     # Contract §8: EMPTY_STRUCTURED_CONTENT when content is empty
     if not payload.content:
-        raise HTTPException(
-            status_code=400,
-            detail=_error_detail(
-                payload.request_id,
-                "EMPTY_STRUCTURED_CONTENT",
-                "The 'content' field must not be an empty object.",
-            ),
-        )
+        raise EmptyStructuredContentError(request_id=payload.request_id)
 
     try:
         result = translate_structured_detailed(
@@ -142,22 +138,15 @@ def translate_structured_endpoint(payload: TranslateStructuredRequest):
             source_lang=payload.source_language,
             target_lang=payload.target_language,
         )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=422,
-            detail=_error_detail(
-                payload.request_id, "UNSUPPORTED_LANGUAGE", str(e)
-            ),
+    except ValueError:
+        raise UnsupportedLanguageError(
+            f"Unsupported language pair: {payload.source_language} -> {payload.target_language}",
+            request_id=payload.request_id,
         )
-    except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=_error_detail(
-                payload.request_id,
-                "TRANSLATION_ENGINE_ERROR",
-                f"Translation engine failed: {e}",
-            ),
-        )
+    except UnsupportedLanguageError:
+        raise
+    except Exception:
+        raise TranslationEngineError(request_id=payload.request_id)
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
@@ -184,6 +173,7 @@ def translate_structured_endpoint(payload: TranslateStructuredRequest):
         400: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         502: {"model": ErrorResponse},
+        504: {"model": ErrorResponse},
     },
 )
 def translate_profile_endpoint(payload: TranslateProfileRequest):
@@ -191,14 +181,7 @@ def translate_profile_endpoint(payload: TranslateProfileRequest):
 
     # Same validation as /translate/structured
     if not payload.content:
-        raise HTTPException(
-            status_code=400,
-            detail=_error_detail(
-                payload.request_id,
-                "EMPTY_STRUCTURED_CONTENT",
-                "The 'content' field must not be an empty object.",
-            ),
-        )
+        raise EmptyStructuredContentError(request_id=payload.request_id)
 
     try:
         # Reuse the same pipeline — not a separate fork
@@ -207,22 +190,15 @@ def translate_profile_endpoint(payload: TranslateProfileRequest):
             source_lang=payload.source_language,
             target_lang=payload.target_language,
         )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=422,
-            detail=_error_detail(
-                payload.request_id, "UNSUPPORTED_LANGUAGE", str(e)
-            ),
+    except ValueError:
+        raise UnsupportedLanguageError(
+            f"Unsupported language pair: {payload.source_language} -> {payload.target_language}",
+            request_id=payload.request_id,
         )
-    except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=_error_detail(
-                payload.request_id,
-                "TRANSLATION_ENGINE_ERROR",
-                f"Translation engine failed: {e}",
-            ),
-        )
+    except UnsupportedLanguageError:
+        raise
+    except Exception:
+        raise TranslationEngineError(request_id=payload.request_id)
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
