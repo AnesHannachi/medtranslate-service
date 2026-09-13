@@ -272,12 +272,21 @@ def translate_text(
         )
 
     protection = protect_terms(text, source_lang, target_lang)
-    translated, confidence = _engine_translate(
-        text=protection.masked_text,
-        source_lang=source_lang,
-        target_lang=target_lang,
-    )
-    translated = restore_terms(translated, protection.replacements)
+
+    # Shortcut: if the string is purely and solely a matched glossary term,
+    # bypass NLLB entirely. This prevents NLLB from hallucinating when
+    # fed an isolated dummy token.
+    stripped_mask = protection.masked_text.strip()
+    if stripped_mask in protection.replacements:
+        translated = protection.replacements[stripped_mask]
+        confidence = 1.0
+    else:
+        translated, confidence = _engine_translate(
+            text=protection.masked_text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+        )
+        translated = restore_terms(translated, protection.replacements)
 
     # Deduplicate while preserving order
     seen = set()

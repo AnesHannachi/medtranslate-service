@@ -471,4 +471,7 @@ def test_translate_structured_engine_error_maps_to_502(
     assert body["success"] is False
     assert body["request_id"] == BASE["request_id"]
     assert body["error"]["code"] == "TRANSLATION_ENGINE_ERROR"
-    assert "Translation engine failed" in body["error"]["message"]
+    assert "Translation engine" in body["error"]["message"]
+    # Phase 4: message is now sanitized — must NOT contain the raw exception
+    # string (e.g. "CUDA out of memory") to comply with §13.
+    assert "CUDA" not in body["error"]["message"]
