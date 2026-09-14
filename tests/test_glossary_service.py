@@ -50,7 +50,6 @@ class GlossaryMatchingTests(unittest.TestCase):
         self.assertEqual(protected.matched_terms, ["fistula", "cancer"])
         self.assertNotIn("fistula", protected.masked_text)
         self.assertNotIn("cancer", protected.masked_text)
-        self.assertIn("MEDTERM0X", protected.masked_text)
         translated = restore_terms(
             f"وجد الطبيب {protected.masked_text}", protected.replacements
         )

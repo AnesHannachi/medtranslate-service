@@ -68,10 +68,6 @@ DEFAULT_TRANSLATABLE_KEYS: frozenset[str] = frozenset(
         "complaints",
         "history",
         "anamnesis",
-        "name",
-        "patient_name",
-        "first_name",
-        "last_name",
     }
 )
 
@@ -205,8 +201,6 @@ def _recurse(
 
     if isinstance(node, str) and parent_key in translatable_keys:
         translated = _translate_one(node, source_lang, target_lang, stats)
-        if parent_key and "name" in parent_key.lower():
-            return {"original": node, "translated": translated}
         return translated
 
     # int, float, bool, None, or string under a non-translatable key — pass through
