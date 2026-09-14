@@ -14,7 +14,7 @@ or medical content).
 
 import time
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.schemas import (
     TranslateTextRequest,
@@ -25,6 +25,7 @@ from app.schemas import (
     TranslateProfileResponse,
     ErrorResponse,
 )
+from app.core.auth import require_api_key
 from app.core.exceptions import (
     UnsupportedLanguageError,
     TranslationEngineError,
@@ -34,7 +35,11 @@ from app.core.exceptions import (
 from app.services.nlp_service import detect_language
 from app.services.pipeline import translate_structured_detailed, translate_text
 
-router = APIRouter(prefix="/api/v1", tags=["translate"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["translate"],
+    dependencies=[Depends(require_api_key)],
+)
 
 
 # ---------------------------------------------------------------------------
